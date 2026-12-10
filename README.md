@@ -34,21 +34,22 @@ The fast modes require a matching factory waveform on all four controllers and a
 
 ## Quick start on Raspberry Pi
 
-Connect the B V2 panel and HAT using the [Waveshare wiring guide](https://www.waveshare.com/wiki/12.48inch_e-Paper_Module_(B)). From this repository on the Pi, install the dependencies and the tested vendor driver revision.
+Connect the B V2 panel and HAT using the [Waveshare wiring guide](https://www.waveshare.com/wiki/12.48inch_e-Paper_Module_(B)). Run the driver as your regular Raspberry Pi OS user. You need GPIO access (normally the `gpio` group), Git, Python 3, Pillow and the vendor library’s `liblgpio1` dependency. The Pi 5 fast upload also uses `libgpiolib0`. Run these commands from this repository on the Pi.
 
 ```sh
-sudo apt install git python3-pil liblgpio1 libgpiolib0
 git clone https://github.com/waveshareteam/12.48inch-e-paper.git vendor/12.48inch-e-paper
 git -C vendor/12.48inch-e-paper checkout --detach e14d87ebef531b7314fcfbd3ce9ed6a30866c8d3
-sudo python3 examples/slideshow.py
+python3 examples/slideshow.py
 ```
+
+If system packages are missing, an administrator can install them once with `apt install git python3-pil liblgpio1 libgpiolib0`. If you see “GPIO access denied”, check `id -nG`. An administrator can add your account with `usermod -aG gpio LOGIN`. Log out and back in for the new group to take effect.
 
 The first slide takes a full factory refresh to establish a clean image. The next four slides demonstrate partial refresh and fast color refresh. If the vendor checkout is already installed elsewhere, pass `--waveshare-root /path/to/12.48inch-e-paper`.
 
 ## Display a PNG, JPEG or framebuffer
 
 ```sh
-sudo python3 epd12in48.py picture.png
+python3 epd12in48.py picture.png
 ```
 
 For sharp dashboard text, render at **1304 × 984** using white, black and saturated red. Other image sizes are scaled to fit and centered. Transparent pixels become white, red-dominant pixels use red ink, and the remaining image is dithered to black and white. Images default to 180° rotation into controller coordinates. Use `--rotate 0` if yours appears upside down.
@@ -56,7 +57,7 @@ For sharp dashboard text, render at **1304 × 984** using white, black and satur
 For a renderer that already produces packed ink planes, bypass image conversion and rotation.
 
 ```sh
-sudo python3 epd12in48.py --black-bin black.bin --red-bin red.bin
+python3 epd12in48.py --black-bin black.bin --red-bin red.bin
 ```
 
 Each plane is 160,392 bytes in controller coordinates, row-major from the top left, eight pixels per byte, most significant bit first. Zero selects ink and one selects paper.
@@ -66,14 +67,14 @@ Each plane is 160,392 bytes in controller coordinates, row-major from the top le
 After five accelerated writes, the next changed frame gets a factory cleaning cycle. If a digit leaves a faint outline, request that cycle immediately, even for an image already on screen.
 
 ```sh
-sudo python3 epd12in48.py --full-refresh picture.png
+python3 epd12in48.py --full-refresh picture.png
 ```
 
 **Panel compatibility.** The driver loads the fast waveforms into temporary registers and leaves factory memory intact. Testing covers one B V2 panel. Long-term endurance and other revisions remain unverified.
 
-**Frame cache.** Run the first write with sudo to create `/run/epd12in48-fast.frame`. After a reboot, an interrupted write or 24 hours without updating the cache, the next write uses a factory refresh. After another program writes to the panel, use `--full-refresh` once to resynchronize it.
+**Frame cache.** The first write creates `/dev/shm/epd12in48-fast.frame` automatically. GPIO users share one cache and take turns writing to the panel. On upgrades, the driver continues using an existing `/run/epd12in48-fast.frame` for the rest of that boot. After a reboot, an interrupted write or 24 hours without updating the cache, the next write uses a factory refresh. After another program writes to the panel, use `--full-refresh` once to resynchronize it.
 
-**GPIO and SPI.** The HAT uses software SPI. If the driver reports a hardware SPI0 conflict, disable SPI in `sudo raspi-config` and reboot. The fast Pi 5 upload uses libgpiolib and falls back to the vendor GPIO routines when direct access is unavailable.
+**GPIO and SPI.** The HAT uses software SPI. If the driver reports a hardware SPI0 conflict, an administrator can disable SPI in `raspi-config` and reboot. The fast Pi 5 upload uses libgpiolib and falls back to the vendor GPIO routines when direct access is unavailable.
 
 ## Tests and license
 

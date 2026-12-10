@@ -4,11 +4,13 @@ import ctypes
 import fcntl
 import hashlib
 import os
+import stat
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from itertools import zip_longest
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from PIL import Image, ImageChops, ImageOps
 
@@ -21,7 +23,8 @@ TEMPERATURE_TIMEOUT_SECONDS = 5
 RESET_LOW_SECONDS = 0.002
 SIZE = (1304, 984)
 PLANE_SIZE = SIZE[0] * SIZE[1] // 8
-FRAME_STATE = Path('/run/epd12in48-fast.frame')
+LEGACY_FRAME_STATE = Path('/run/epd12in48-fast.frame')
+FRAME_STATE = Path('/dev/shm/epd12in48-fast.frame')
 MAX_PARTIAL_WRITES = 5
 # UC8179 bank 0, temperature range 4. Qualify the exact factory tuning before
 # loading shorter repeat counts into volatile registers on this glass.
@@ -74,6 +77,41 @@ def parse_args():
     if not args.image and not (args.black_bin and args.red_bin):
         parser.error('supply an image or both --black-bin and --red-bin')
     return args
+
+
+@contextmanager
+def open_frame_state(gpio_gid):
+    """Open the panel's shared, reboot-scoped cache while holding its GPIO lock."""
+    # Keep one authoritative record on hosts that already ran the older driver.
+    if LEGACY_FRAME_STATE.exists():
+        with LEGACY_FRAME_STATE.open('r+b') as state:
+            yield state
+        return
+
+    # /dev/shm is shared by local users. Open an existing file without following
+    # links or blocking on a FIFO. Never change permissions on an existing path.
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(FRAME_STATE, flags)
+    except FileNotFoundError:
+        # Publish only after permissions are ready, even with a restrictive umask.
+        with NamedTemporaryFile(dir=FRAME_STATE.parent, delete=False) as state:
+            try:
+                os.fchown(state.fileno(), -1, gpio_gid)
+                os.fchmod(state.fileno(), 0o660)
+                os.replace(state.name, FRAME_STATE)
+            except BaseException:
+                Path(state.name).unlink(missing_ok=True)
+                raise
+            yield state
+        return
+
+    with os.fdopen(fd, 'r+b') as state:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_gid != gpio_gid or stat.S_IMODE(info.st_mode) != 0o660):
+            raise PermissionError(f'Expected a regular GPIO-group cache with mode 0660 at {FRAME_STATE}')
+        yield state
 
 
 def main() -> int:
@@ -146,19 +184,16 @@ def main() -> int:
     # All instances of the uploader, including manual writes from other output
     # directories, serialize against the same physical GPIO device.
     with ExitStack() as stack:
-        gpio = stack.enter_context(open('/dev/gpiochip0', 'rb', buffering=0))
-        fcntl.flock(gpio, fcntl.LOCK_EX)
         try:
-            state = stack.enter_context(FRAME_STATE.open('r+b'))
-        except FileNotFoundError:
-            state = None
-            if os.geteuid() == 0:
-                state = stack.enter_context(FRAME_STATE.open('x+b'))
-                os.fchown(state.fileno(), -1, os.fstat(gpio.fileno()).st_gid)
-                os.fchmod(state.fileno(), 0o660)
+            gpio = stack.enter_context(open('/dev/gpiochip0', 'r+b', buffering=0))
+        except PermissionError:
+            raise SystemExit('GPIO access denied. On Raspberry Pi OS, add this account to the gpio '
+                             'group and start a new login session.') from None
+        fcntl.flock(gpio, fcntl.LOCK_EX)
+        state = stack.enter_context(open_frame_state(os.fstat(gpio.fileno()).st_gid))
 
         previous = b''
-        if state and not args.full_refresh and 0 <= time.time() - os.fstat(state.fileno()).st_mtime < 86400:
+        if not args.full_refresh and 0 <= time.time() - os.fstat(state.fileno()).st_mtime < 86400:
             previous = state.read(2 + PLANE_SIZE * 2)  # Extra byte detects an oversized record.
         frame = black_buf + red_buf
         windows = None
@@ -170,10 +205,9 @@ def main() -> int:
             if previous[0] < MAX_PARTIAL_WRITES and previous[1:] != frame:
                 windows = changed_windows(previous[1:], frame)
                 count = previous[0] + 1
-        if state:
-            # An interrupted transfer leaves the physical image uncertain.
-            state.seek(0)
-            state.truncate()
+        # An interrupted transfer leaves the physical image uncertain.
+        state.seek(0)
+        state.truncate()
         print(f'Initializing Waveshare display via {libdir} using epd12in48b_V2...', flush=True)
         epd = PatchedEPD()
         refreshed = False
@@ -205,8 +239,7 @@ def main() -> int:
             else:
                 print('Putting display to sleep...', flush=True)
                 epd.EPD_Sleep()
-        if state:
-            state.write(bytes([count]) + frame)
+        state.write(bytes([count]) + frame)
         return 0
 
 
