@@ -20,6 +20,16 @@ Measured on one 1304 × 984 B V2 panel at 23 °C with the Waveshare HAT and 64-b
 
 Including waveform setup, pixel upload and power-on, the digit took **1.73 s**, the focus marks **1.80 s**, and the two photo changes **7.70–7.76 s**. Those timings exclude process startup, initialization and sleep. The video includes the time between slides.
 
+## How it works
+
+E-paper holds the last picture after the panel goes to sleep. To change it, the controller applies a sequence of voltage pulses that move the ink. That sequence is called a *waveform*. The driver remembers the last picture so it can choose a shorter sequence for the next one.
+
+- **When the clock ticks**, the Pi compares the old and new ink patterns. It finds a small rectangle around the changed pixels in each of the panel’s four quadrants and sends the old and new black pixels for those rectangles. Pixels switching from white to black get a pulse in one direction. Pixels switching back get the opposite pulse. Matching pixels get no drive, so the astronaut and the red lettering stay in place.
+- **When the astronaut changes to the cat**, the driver redraws the whole screen. It does this whenever red changes or the update rectangles together cover at least half the panel. It uses the panel’s factory pulse levels and durations but repeats the pulse groups fewer times. That’s why even a completely different photo appears faster.
+- **When the picture is identical**, a match with the saved frame lets the Pi skip the upload and leave the panel asleep.
+
+The fast modes require a matching factory waveform on all four controllers and a panel temperature of 21–30 °C. If either check fails, or the driver has no reliable previous picture, it uses the full factory cycle. Periodic factory cycles also help clear faint traces left by fast updates.
+
 ## Quick start on Raspberry Pi
 
 Connect the B V2 panel and HAT using the [Waveshare wiring guide](https://www.waveshare.com/wiki/12.48inch_e-Paper_Module_(B)). From this repository on the Pi, install the dependencies and the tested vendor driver revision.
@@ -49,9 +59,7 @@ sudo python3 epd12in48.py --black-bin black.bin --red-bin red.bin
 
 Each plane is 160,392 bytes in controller coordinates, row-major from the top left, eight pixels per byte, most significant bit first. Zero selects ink and one selects paper.
 
-## Partial refresh, color changes and ghosting
-
-For a small black/white edit, the driver compares the old and new frames and drives the changed pixels in a window on each controller. Red stays in place. If red changes or the windows cover at least half the screen, the driver uses a shorter full-screen color waveform.
+## Ghosting and hardware notes
 
 After five accelerated writes, the next changed frame gets a factory cleaning cycle. If a digit leaves a faint outline, request that cycle immediately, even for an image already on screen.
 
@@ -59,7 +67,7 @@ After five accelerated writes, the next changed frame gets a factory cleaning cy
 sudo python3 epd12in48.py --full-refresh picture.png
 ```
 
-**Panel compatibility.** The fast waveforms require a panel temperature of 21–30 °C and matching factory waveform data on all four controllers. The driver reads factory memory and loads temporary registers. Outside that range, or on an unrecognized tuning, it uses the factory refresh. Testing covers one B V2 panel. Long-term endurance and other revisions remain unverified.
+**Panel compatibility.** The driver loads the fast waveforms into temporary registers and leaves factory memory intact. Testing covers one B V2 panel. Long-term endurance and other revisions remain unverified.
 
 **Frame cache.** Run the first write with sudo to create `/run/epd12in48-fast.frame`. After a reboot, an interrupted write or 24 hours without updating the cache, the next write uses a factory refresh. After another program writes to the panel, use `--full-refresh` once to resynchronize it.
 
