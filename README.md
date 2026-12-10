@@ -1,49 +1,69 @@
-# Fast refresh for Waveshare 12.48-inch B V2
+# Up to 24× faster refresh on the Waveshare 12.48-inch e-Paper (B) V2
 
-Show a PNG, JPEG or pair of packed ink planes on the 1304 × 984 black/white/red Waveshare panel. The driver remembers the last image and selects a refresh mode for each change. Tested on one B V2 with its Raspberry Pi HAT, a Raspberry Pi 5 and 64-bit Raspberry Pi OS Trixie.
+**A clock digit in 1.30 s. A new black/white/red photo in 5.56 s.** Waveshare’s stock Python driver runs a full refresh for either change. On our test panel that factory ink cycle took **30.90 s**.
 
-[Watch the silent, timed slideshow on the physical panel](media/slideshow.mp4). It opens with the astronaut already on the glass. Watch the clock digit change, then compare the full-screen switch to the cat with the small focus marks added to its face. The timer shows real elapsed playback time, including setup and upload between slides.
+This Raspberry Pi e-ink driver takes a PNG or JPEG, compares it with the last image, and chooses the refresh mode automatically. The same command works for a clock, a weather dashboard or a photo slideshow.
 
-## Run it
+[![Watch the timed hardware demo showing an astronaut clock, a cat with focus marks and a rocket launch on the actual e-paper display](media/slideshow-preview.jpg)](media/slideshow.mp4)
 
-From this repository on the Pi, with the panel connected following the [Waveshare HAT wiring guide](https://www.waveshare.com/wiki/12.48inch_e-Paper_Module_(B)):
+[Watch the 28-second demo with an elapsed timer](media/slideshow.mp4). The astronaut’s last digit changes first. Watch the cat’s face for the second small update, when four focus marks appear.
+
+## Refresh speed on Raspberry Pi 5
+
+| Change on screen | Factory ink cycle | Fast ink cycle | Speedup |
+| --- | ---: | ---: | ---: |
+| One clock digit or four black focus marks | 30.90 s | 1.30 s | 23.8× |
+| A different full-screen tri-color photo | 30.90 s | 5.56 s | 5.6× |
+| Same image again | — | Skips the write | — |
+
+Measured on one 1304 × 984 B V2 panel at 23 °C with the Waveshare HAT and 64-bit Raspberry Pi OS Trixie. The table times the ink moving, from the refresh command until all four controllers signal ready. The 30.90 s baseline is this driver’s forced factory cycle on the same panel. Waveshare specifies 37 s for a full refresh, and its stock Python driver, `epd12in48b_V2.py`, writes both ink planes in full. [Waveshare specifications](https://www.waveshare.com/wiki/12.48inch_e-Paper_Module_(B)) · [Stock V2 Python driver](https://github.com/waveshareteam/12.48inch-e-paper/blob/e14d87ebef531b7314fcfbd3ce9ed6a30866c8d3/RaspberryPi/python/lib/epd12in48b_V2.py#L135-L210)
+
+Including waveform setup, pixel upload and power-on, the digit took **1.73 s**, the focus marks **1.80 s**, and the two photo changes **7.70–7.76 s**. Those timings exclude process startup, initialization and sleep. The video includes the time between slides.
+
+## Quick start on Raspberry Pi
+
+Connect the B V2 panel and HAT using the [Waveshare wiring guide](https://www.waveshare.com/wiki/12.48inch_e-Paper_Module_(B)). From this repository on the Pi, install the dependencies and the tested vendor driver revision.
 
 ```sh
 sudo apt install git python3-pil liblgpio1 libgpiolib0
 git clone https://github.com/waveshareteam/12.48inch-e-paper.git vendor/12.48inch-e-paper
 git -C vendor/12.48inch-e-paper checkout --detach e14d87ebef531b7314fcfbd3ce9ed6a30866c8d3
-sudo python3 epd12in48.py examples/slides/01-orbit-01.png
 sudo python3 examples/slideshow.py
 ```
 
-Use `--waveshare-root /path/to/12.48inch-e-paper` if you already have that vendor revision elsewhere. The vendor library drives SPI through GPIO. If the driver reports that hardware SPI0 is active, disable SPI in `sudo raspi-config` and reboot before retrying. The Pi 5 fast upload uses libgpiolib. The driver falls back to the vendor GPIO routines when direct access is unavailable.
+The first slide takes a full factory refresh to establish a clean image. The next four slides demonstrate partial refresh and fast color refresh. If the vendor checkout is already installed elsewhere, pass `--waveshare-root /path/to/12.48inch-e-paper`.
 
-## Display your own render
+## Display a PNG, JPEG or framebuffer
 
 ```sh
 sudo python3 epd12in48.py picture.png
+```
+
+For sharp dashboard text, render at **1304 × 984** using white, black and saturated red. Other image sizes are scaled to fit and centered. Transparent pixels become white, red-dominant pixels use red ink, and the remaining image is dithered to black and white. Images default to 180° rotation into controller coordinates. Use `--rotate 0` if yours appears upside down.
+
+For a renderer that already produces packed ink planes, bypass image conversion and rotation.
+
+```sh
+sudo python3 epd12in48.py --black-bin black.bin --red-bin red.bin
+```
+
+Each plane is 160,392 bytes in controller coordinates, row-major from the top left, eight pixels per byte, most significant bit first. Zero selects ink and one selects paper.
+
+## Partial refresh, color changes and ghosting
+
+For a small black/white edit, the driver compares the old and new frames and drives the changed pixels in a window on each controller. Red stays in place. If red changes or the windows cover at least half the screen, the driver uses a shorter full-screen color waveform.
+
+After five accelerated writes, the next changed frame gets a factory cleaning cycle. If a digit leaves a faint outline, request that cycle immediately, even for an image already on screen.
+
+```sh
 sudo python3 epd12in48.py --full-refresh picture.png
 ```
 
-Images are centered and scaled to fit. Transparent pixels become white. Red-dominant pixels use red ink, and the remaining image is dithered to black and white. For crisp text, render directly to 1304 × 984 using white, black and saturated red. Use `--rotate 0` if an image appears upside down. Images default to 180° rotation into controller coordinates.
+**Panel compatibility.** The fast waveforms require a panel temperature of 21–30 °C and matching factory waveform data on all four controllers. The driver reads factory memory and loads temporary registers. Outside that range, or on an unrecognized tuning, it uses the factory refresh. Testing covers one B V2 panel. Long-term endurance and other revisions remain unverified.
 
-For pre-rendered output, use `--black-bin black.bin --red-bin red.bin`. Each file is exactly 160,392 bytes, row-major from the top left in controller coordinates, eight pixels per byte, most significant bit first. Zero selects ink and one selects paper. Raw planes bypass image conversion and rotation.
+**Frame cache.** Run the first write with sudo to create `/run/epd12in48-fast.frame`. After a reboot, an interrupted write or 24 hours without updating the cache, the next write uses a factory refresh. After another program writes to the panel, use `--full-refresh` once to resynchronize it.
 
-## Refresh behavior
-
-| Change | What the panel does |
-| --- | --- |
-| First use, forced cleaning, or expired/invalid state | Full factory refresh |
-| Identical frame and valid state | Skips the physical write |
-| Small black/white change, red unchanged | Drives changed pixels in windows on the four controllers |
-| Red changed or windows cover at least half the panel | Shortened full-screen color refresh on qualified glass |
-| Five accelerated writes since cleaning | Next changed frame gets a factory refresh |
-
-On the filmed run at 23 °C, the display's BUSY lines stayed active for **1.30 s** for the digit and focus marks, **5.56 s** for each new photo, and **30.90 s** for the initial factory cycle. Including waveform setup, upload and power-on, but excluding process startup, initialization and sleep, the four timed writes took **1.73 s, 7.76 s, 1.80 s and 7.70 s** in order.
-
-The fast waveforms require a measured panel temperature of 21–30 °C and a matching factory waveform fingerprint on all four controllers. The driver reads factory memory and loads temporary waveform registers. Outside this range or on an unrecognized tuning it uses a full factory refresh. Other panel revisions and long-term endurance have not been characterized.
-
-If a previous digit or edge remains visible, use `--full-refresh` with the desired image. This works even if the image is already cached. A factory cycle also runs after reboot or when cached state is at least 24 hours old. Run the first write with sudo to create the cache in `/run/epd12in48-fast.frame`. After using another program to drive the same panel, force a factory refresh to resynchronize it.
+**GPIO and SPI.** The HAT uses software SPI. If the driver reports a hardware SPI0 conflict, disable SPI in `sudo raspi-config` and reboot. The fast Pi 5 upload uses libgpiolib and falls back to the vendor GPIO routines when direct access is unavailable.
 
 ## Tests and license
 
