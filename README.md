@@ -4,9 +4,11 @@
 
 This Raspberry Pi e-ink driver takes a PNG or JPEG, compares it with the last image, and chooses the refresh mode automatically. The same command works for a clock, a weather dashboard or a photo slideshow.
 
-[![Watch the timed hardware demo showing an astronaut clock, a cat with focus marks and a rocket launch on the actual e-paper display](media/slideshow-preview.jpg)](media/slideshow.mp4)
+## Watch the demo
 
-[Watch the 28-second demo with an elapsed timer](media/slideshow.mp4). The astronaut’s last digit changes first. Watch the cat’s face for the second small update, when four focus marks appear.
+https://github.com/user-attachments/assets/0838c72f-14ca-4ef1-824f-35d99c8a2572
+
+The 28-second recording shows the physical panel in real time. Watch the astronaut’s last clock digit change, then look for the four focus marks on the cat’s face. [Download the silent MP4](https://github.com/spicemank/epd12in48-fast/raw/refs/heads/main/media/slideshow.mp4).
 
 ## Refresh speed on Raspberry Pi 5
 
